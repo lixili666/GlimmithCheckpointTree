@@ -1,0 +1,19 @@
+# Native build outputs
+native/*.obj
+native/*.lib
+native/*.exp
+native/*.pdb
+native/*.ilk
+native/*.dll
+
+# Runtime-only data / bridge temp files
+CheckpointTree/trees/*
+!CheckpointTree/trees/.gitkeep
+CheckpointTree/bridge/*
+!CheckpointTree/bridge/.gitkeep
+
+# OS / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vs/
