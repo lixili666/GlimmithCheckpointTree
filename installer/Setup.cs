@@ -36,6 +36,15 @@ internal class InstallResult
     public string ModDir = "";
 }
 
+internal class UninstallResult
+{
+    public string Report = "";
+    public string BackupTreesPath = "";
+    public bool ModRemoved;
+    public bool CoreRemoved;
+    public string ModDir = "";
+}
+
 internal static class Installer
 {
     private const string AppId = "4160210";
@@ -162,6 +171,7 @@ internal static class Installer
             sb.AppendLine("检测到已有 dwmapi.dll 但没有 UE4SS。请确认是否与其他 Mod 冲突，必要时勾选下方“强制覆盖/修复”。");
         sb.AppendLine("CheckpointTree：将安装/更新到 ue4ss\\Mods\\CheckpointTree；已有 trees 中的存档树会保留。");
         sb.AppendLine("点击“一键安装”开始。安装前会先备份存档。");
+        sb.AppendLine("卸载：“一键卸载”会移除 CheckpointTree 并自动备份存档树；若 UE4SS 由本安装器全新安装且没有其他 Mod，会一并清理 UE4SS 与 dwmapi.dll。");
         return sb.ToString();
     }
 
@@ -264,6 +274,7 @@ internal static class Installer
 
             bool hasCore = File.Exists(Path.Combine(ue4ssDir, "UE4SS.dll"));
             bool hasProxy = File.Exists(Path.Combine(win64, "dwmapi.dll"));
+            bool freshCoreInstall = !hasCore && !hasProxy;
             bool installCore = false;
             if (!hasCore && !hasProxy) installCore = true;
             else if (forceCore) installCore = true;
@@ -289,6 +300,12 @@ internal static class Installer
                 File.Copy(Path.Combine(payload, "ue4ss", "LICENSE"), Path.Combine(ue4ssDir, "LICENSE"), true);
                 result.CoreInstalled = true;
                 report.AppendLine("已安装内置 UE4SS 4.0.0 核心。");
+                if (freshCoreInstall)
+                {
+                    string marker = Path.Combine(ue4ssDir, "CheckpointTreeSetup.manifest");
+                    File.WriteAllText(marker, "core_installed_by_setup=1\r\ninstalled_at=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n", new UTF8Encoding(false));
+                    report.AppendLine("已记录安装器管理标记（一键卸载时可安全清理内置 UE4SS）。");
+                }
             }
 
             Directory.CreateDirectory(modsDir);
@@ -335,6 +352,136 @@ internal static class Installer
         }
     }
 
+    public static UninstallResult Uninstall(string gameDir, string log)
+    {
+        gameDir = NormalizeGameDir(gameDir);
+        if (gameDir == null) throw new InstallException("不是有效的游戏目录（需要包含 Geri.exe 与 Geri\\Binaries\\Win64\\Geri-Win64-Shipping.exe）。");
+        if (IsGameRunning()) throw new InstallException("游戏正在运行。请先退出《The Artisan of Glimmith》，然后重新运行卸载。");
+
+        string win64 = Path.Combine(gameDir, "Geri", "Binaries", "Win64");
+        string ue4ssDir = Path.Combine(win64, "ue4ss");
+        string modsDir = Path.Combine(ue4ssDir, "Mods");
+        string modDir = Path.Combine(modsDir, "CheckpointTree");
+        string modsTxt = Path.Combine(modsDir, "mods.txt");
+        string marker = Path.Combine(ue4ssDir, "CheckpointTreeSetup.manifest");
+
+        bool modExists = Directory.Exists(modDir);
+        bool markerOwned = false;
+        if (File.Exists(marker))
+        {
+            try { markerOwned = File.ReadAllText(marker).Contains("core_installed_by_setup=1"); }
+            catch { }
+        }
+        if (!modExists && !markerOwned)
+            throw new InstallException("没有找到由本安装器安装的 CheckpointTree 或 UE4SS，无需卸载。");
+
+        StringBuilder report = new StringBuilder();
+        UninstallResult result = new UninstallResult();
+        result.ModDir = modDir;
+        string stamp = TimeStamp();
+        string backupRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Geri", "Saved");
+
+        // Always keep the player's checkpoint trees before removing the mod folder.
+        string trees = Path.Combine(modDir, "trees");
+        if (Directory.Exists(trees))
+        {
+            string[] treeFiles = Directory.GetFiles(trees, "*", SearchOption.AllDirectories);
+            if (treeFiles.Length > 0)
+            {
+                string treeBackup = UniquePath(Path.Combine(backupRoot, "CheckpointTreeTrees-backup-" + stamp));
+                CopyDirectory(trees, treeBackup);
+                result.BackupTreesPath = treeBackup;
+                report.AppendLine("已备份存档树到：" + treeBackup);
+            }
+            else report.AppendLine("trees 文件夹为空，没有需要备份的存档树。");
+        }
+        else report.AppendLine("未找到 CheckpointTree\\trees，跳过存档树备份。");
+
+        if (File.Exists(modsTxt))
+        {
+            string modsBackup = UniquePath(modsTxt + ".CheckpointTree-backup-" + stamp);
+            File.Copy(modsTxt, modsBackup, true);
+            List<string> kept = new List<string>();
+            foreach (string line in File.ReadAllLines(modsTxt))
+            {
+                string trimmed = line.Trim();
+                if (Regex.IsMatch(trimmed, "^CheckpointTree\\s*:", RegexOptions.IgnoreCase)) continue;
+                kept.Add(line);
+            }
+            while (kept.Count > 0 && kept[kept.Count - 1].Trim().Length == 0) kept.RemoveAt(kept.Count - 1);
+            File.WriteAllLines(modsTxt, kept.ToArray(), new UTF8Encoding(false));
+            report.AppendLine("已从 mods.txt 移除 CheckpointTree 配置（原文件已备份到：" + modsBackup + "）。");
+        }
+
+        // Be conservative: keep UE4SS if any other mod folder/config/enabled entry exists.
+        bool otherMods = false;
+        if (File.Exists(modsTxt))
+        {
+            foreach (string line in File.ReadAllLines(modsTxt))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith("#") || trimmed.StartsWith(";") || trimmed.StartsWith("//")) continue;
+                if (trimmed.IndexOf(':') >= 0) { otherMods = true; break; }
+            }
+        }
+        if (Directory.Exists(modsDir))
+        {
+            foreach (string dir in Directory.GetDirectories(modsDir))
+            {
+                if (!string.Equals(Path.GetFileName(dir), "CheckpointTree", StringComparison.OrdinalIgnoreCase))
+                {
+                    otherMods = true;
+                    break;
+                }
+            }
+        }
+        string enabledTxt = Path.Combine(modsDir, "enabled.txt");
+        if (!otherMods && File.Exists(enabledTxt))
+        {
+            foreach (string line in File.ReadAllLines(enabledTxt))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0 || trimmed.StartsWith("#") || trimmed.StartsWith(";") || trimmed.StartsWith("//")) continue;
+                if (!Regex.IsMatch(trimmed, "^CheckpointTree\\s*:", RegexOptions.IgnoreCase)) { otherMods = true; break; }
+            }
+        }
+
+        if (modExists)
+        {
+            Directory.Delete(modDir, true);
+            result.ModRemoved = true;
+            report.AppendLine("已移除 CheckpointTree Mod：" + modDir);
+        }
+
+        if (markerOwned && !otherMods)
+        {
+            string dwmapi = Path.Combine(win64, "dwmapi.dll");
+            if (File.Exists(dwmapi)) File.Delete(dwmapi);
+            if (Directory.Exists(ue4ssDir)) Directory.Delete(ue4ssDir, true);
+            result.CoreRemoved = true;
+            report.AppendLine("未检测到其他 UE4SS Mod，且 UE4SS 由本安装器全新安装：已一并移除 ue4ss 文件夹与 dwmapi.dll，游戏目录恢复干净。");
+        }
+        else if (markerOwned && otherMods)
+        {
+            report.AppendLine("检测到其他 UE4SS Mod：保留 UE4SS 核心、dwmapi.dll 与其他 Mod，仅移除 CheckpointTree。");
+        }
+        else if (!markerOwned)
+        {
+            if (File.Exists(Path.Combine(ue4ssDir, "UE4SS.dll")))
+                report.AppendLine("检测到非本安装器全新安装的 UE4SS：保留现有 UE4SS、设置与其他 Mod，仅移除 CheckpointTree。");
+            else
+                report.AppendLine("未检测到由本安装器安装的 UE4SS 核心，保留现有文件。");
+        }
+
+        report.AppendLine();
+        report.AppendLine("卸载完成！");
+        if (result.BackupTreesPath.Length > 0) report.AppendLine("存档树备份在：" + result.BackupTreesPath);
+        report.AppendLine("游戏存档文件未被修改。");
+        result.Report = report.ToString();
+        AppendLog(report.ToString(), log);
+        return result;
+    }
+
     private static void AppendLog(string report, string log)
     {
         try
@@ -363,26 +510,34 @@ internal static class Installer
     public static int RunSilent(string[] args)
     {
         string gameDir = null, log = null;
-        bool backup = true, forceCore = false;
+        bool backup = true, forceCore = false, uninstall = false;
         foreach (string a in args)
         {
             if (a.StartsWith("--game-dir=", StringComparison.OrdinalIgnoreCase)) gameDir = a.Substring("--game-dir=".Length).Trim('"');
             else if (a.StartsWith("--log=", StringComparison.OrdinalIgnoreCase)) log = a.Substring("--log=".Length).Trim('"');
             else if (a.Equals("--force-core", StringComparison.OrdinalIgnoreCase)) forceCore = true;
             else if (a.Equals("--no-backup", StringComparison.OrdinalIgnoreCase)) backup = false;
+            else if (a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase)) uninstall = true;
         }
         try
         {
             if (string.IsNullOrEmpty(gameDir)) gameDir = FindGameDir();
             gameDir = NormalizeGameDir(gameDir);
             if (gameDir == null) throw new InstallException("Game directory not found. Pass --game-dir=<path>.");
-            InstallResult r = Install(gameDir, backup, forceCore, log);
-            if (r.Report.Length == 0) return 1;
-            return 0;
+            if (uninstall)
+            {
+                UninstallResult ur = Uninstall(gameDir, log);
+                return ur.Report.Length > 0 ? 0 : 1;
+            }
+            else
+            {
+                InstallResult r = Install(gameDir, backup, forceCore, log);
+                return r.Report.Length == 0 ? 1 : 0;
+            }
         }
         catch (Exception ex)
         {
-            string msg = "INSTALL FAILED: " + ex.Message;
+            string msg = (uninstall ? "UNINSTALL FAILED: " : "INSTALL FAILED: ") + ex.Message;
             try { if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, msg + "\r\n", new UTF8Encoding(false)); } catch { }
             return 1;
         }
@@ -395,6 +550,7 @@ internal class InstallerForm : Form
     private TextBox txtStatus;
     private Button btnBrowse;
     private Button btnInstall;
+    private Button btnUninstall;
     private Button btnExit;
     private CheckBox chkBackup;
     private CheckBox chkForce;
@@ -405,8 +561,8 @@ internal class InstallerForm : Form
 
     public InstallerForm(string[] args)
     {
-        Text = "CheckpointTree 一键安装器 v1.2.0";
-        ClientSize = new Size(640, 416);
+        Text = "CheckpointTree 一键安装 / 卸载 v1.2.0";
+        ClientSize = new Size(640, 448);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -417,7 +573,7 @@ internal class InstallerForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
 
         lblHeader = new Label();
-        lblHeader.Text = "CheckpointTree 存档树 Mod · 一键安装";
+        lblHeader.Text = "CheckpointTree 存档树 Mod · 一键安装 / 卸载";
         lblHeader.Font = new Font("Microsoft YaHei UI", 16F, FontStyle.Bold);
         lblHeader.AutoSize = true;
         lblHeader.Location = new Point(24, 18);
@@ -478,13 +634,24 @@ internal class InstallerForm : Form
         btnInstall = new Button();
         btnInstall.Text = "一键安装";
         btnInstall.Location = new Point(24, 364);
-        btnInstall.Size = new Size(190, 40);
+        btnInstall.Size = new Size(170, 40);
         btnInstall.Font = new Font("Microsoft YaHei UI", 11F, FontStyle.Bold);
         btnInstall.BackColor = Color.FromArgb(231, 208, 164);
         btnInstall.FlatStyle = FlatStyle.Flat;
         btnInstall.FlatAppearance.BorderColor = Color.FromArgb(110, 80, 45);
         btnInstall.Click += new EventHandler(OnInstall);
         Controls.Add(btnInstall);
+
+        btnUninstall = new Button();
+        btnUninstall.Text = "一键卸载";
+        btnUninstall.Location = new Point(206, 364);
+        btnUninstall.Size = new Size(140, 40);
+        btnUninstall.Font = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
+        btnUninstall.BackColor = Color.FromArgb(232, 196, 178);
+        btnUninstall.FlatStyle = FlatStyle.Flat;
+        btnUninstall.FlatAppearance.BorderColor = Color.FromArgb(120, 65, 50);
+        btnUninstall.Click += new EventHandler(OnUninstall);
+        Controls.Add(btnUninstall);
 
         btnExit = new Button();
         btnExit.Text = "退出";
@@ -496,8 +663,9 @@ internal class InstallerForm : Form
         lblFooter = new Label();
         lblFooter.Text = "v1.2.0 · github.com/lixili666/GlimmithCheckpointTree";
         lblFooter.AutoSize = true;
+        lblFooter.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Regular);
         lblFooter.ForeColor = Color.FromArgb(130, 110, 85);
-        lblFooter.Location = new Point(236, 377);
+        lblFooter.Location = new Point(24, 418);
         Controls.Add(lblFooter);
 
         string initial = null;
@@ -564,6 +732,7 @@ internal class InstallerForm : Form
             return;
         }
         btnInstall.Enabled = false;
+        btnUninstall.Enabled = false;
         btnBrowse.Enabled = false;
         btnExit.Enabled = false;
         chkBackup.Enabled = false;
@@ -589,6 +758,57 @@ internal class InstallerForm : Form
         {
             UseWaitCursor = false;
             btnInstall.Enabled = true;
+            btnUninstall.Enabled = true;
+            btnBrowse.Enabled = true;
+            btnExit.Enabled = true;
+            chkBackup.Enabled = true;
+            chkForce.Enabled = true;
+        }
+    }
+
+    private void OnUninstall(object sender, EventArgs e)
+    {
+        string game = Installer.NormalizeGameDir(txtGame.Text);
+        if (game == null)
+        {
+            MessageBox.Show(this, "请先选择有效的游戏目录（包含 Geri.exe）。", "CheckpointTree", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (Installer.IsGameRunning())
+        {
+            MessageBox.Show(this, "游戏正在运行。请先退出《The Artisan of Glimmith》，然后再点击“一键卸载”。", "CheckpointTree", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        string confirmText = "将卸载 CheckpointTree Mod，并在卸载前自动备份存档树。\r\n\r\n如果 UE4SS 是由本安装器全新安装且没有其他 Mod，也会一并移除 UE4SS 与 dwmapi.dll；若检测到其他 Mod，则只移除 CheckpointTree，保留现有 UE4SS。\r\n\r\n是否继续？";
+        if (MessageBox.Show(this, confirmText, "CheckpointTree 一键卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        btnInstall.Enabled = false;
+        btnUninstall.Enabled = false;
+        btnBrowse.Enabled = false;
+        btnExit.Enabled = false;
+        chkBackup.Enabled = false;
+        chkForce.Enabled = false;
+        UseWaitCursor = true;
+        txtStatus.Text = "正在卸载，请稍候（备份存档树并移除 Mod）...";
+        Application.DoEvents();
+        try
+        {
+            UninstallResult result = Installer.Uninstall(game, null);
+            txtStatus.Text = result.Report;
+            Installer.TryWriteDefaultLog(result.Report);
+            MessageBox.Show(this, result.Report, "CheckpointTree 一键卸载", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            btnInstall.Text = "一键安装";
+        }
+        catch (Exception ex)
+        {
+            txtStatus.Text = "卸载失败：\r\n" + ex.Message;
+            Installer.TryWriteDefaultLog("UNINSTALL FAILED: " + ex.Message);
+            MessageBox.Show(this, "卸载失败：\r\n" + ex.Message, "CheckpointTree", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            btnInstall.Enabled = true;
+            btnUninstall.Enabled = true;
             btnBrowse.Enabled = true;
             btnExit.Enabled = true;
             chkBackup.Enabled = true;

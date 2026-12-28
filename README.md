@@ -61,6 +61,14 @@
 
 高级选项：如果现有 UE4SS 损坏、版本过旧，或检测到 `dwmapi.dll` 与其他加载器冲突，可勾选 **强制覆盖/修复 UE4SS 核心文件**。安装器会先把原核心备份到 `%LOCALAPPDATA%\Geri\Saved\CheckpointTreeBackups\UE4SS-core-<时间>`，再替换为内置 4.0.0；其他 Mod 与存档树不会被删除。
 
+### 一键卸载
+
+- 安装器界面上有 **一键卸载** 按钮；勾选确认后即可自动卸载。
+- 卸载前会先把 `CheckpointTree\trees` 中的存档树备份到 `%LOCALAPPDATA%\Geri\Saved\CheckpointTreeTrees-backup-<时间>`。
+- 自动移除 `ue4ss\Mods\CheckpointTree` 并从 `mods.txt` 删除 `CheckpointTree : 1`（原 `mods.txt` 会先备份），不会改动游戏存档。
+- 如果是本安装器在干净环境中全新安装的 UE4SS，且没有检测到其他 Mod/配置，会连同 `ue4ss\` 与 `dwmapi.dll` 一起清理，游戏目录恢复干净。
+- 如果检测到其他 UE4SS Mod，或 UE4SS 不是由本安装器全新安装的，则只移除 CheckpointTree，保留现有 UE4SS、设置与其他 Mod。
+
 安装日志位于 `%LOCALAPPDATA%\Geri\Saved\CheckpointTreeInstaller.log`（若该目录存在）。安装器源码与构建方法见 [`installer/`](installer/README.md)。
 
 ## 手动安装（Advanced）
@@ -154,6 +162,7 @@ cl /nologo /LD /MD /O2 /std:c++20 /EHsc /utf-8 cp_native.cpp /Fe:cp_native.dll
 
 - **v1.2.0**：移除每行“回到”按钮；点击存档点行本身直接回档，并增加行悬停高亮。
 - 提供自包含一键安装器 `CheckpointTree-1.2.0-Setup.exe`（内置 UE4SS 4.0.0，自动检测游戏、备份存档、保留其他 Mod 与存档树）。
+- 安装器新增“一键卸载”：自动备份存档树、移除 Mod、清理 `mods.txt`，并在安全条件满足时一并移除 UE4SS 与 `dwmapi.dll`。
 - **v1.1.0**：界面改用关卡内原生羊皮纸按钮材质与 FancyFonts；三个按钮独立竖排并移至右下角难度控件正上方；删除改为级联删除整棵子树；编号按树从上到下动态连续重排。
 - **v1.0.0**：初始版本：每关独立可持久化存档树、三个按钮、任意节点回档、删除、与游戏 Undo 键联动的可撤销存档操作。
 
