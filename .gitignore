@@ -6,6 +6,11 @@ native/*.pdb
 native/*.ilk
 native/*.dll
 
+# Installer build intermediates / generated EXE
+installer/build/
+installer/*.exe
+installer/*.sha256
+
 # Runtime-only data / bridge temp files
 CheckpointTree/trees/*
 !CheckpointTree/trees/.gitkeep

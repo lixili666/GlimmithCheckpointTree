@@ -9,6 +9,8 @@
 
 > 非官方粉丝 Mod，与 Lunarch Studios 或《The Artisan of Glimmith》开发团队无关联。请先备份游戏存档。
 
+> **推荐使用一键安装器**：下载 Release 中的 `CheckpointTree-1.2.0-Setup.exe`，双击后点击“一键安装”。安装器已内置 UE4SS 4.0.0，会自动查找游戏目录、备份存档、安装/更新 Mod 并合并 `mods.txt`；已有其他 Mod 与存档树会保留。
+
 ## 功能
 
 - **三个独立竖排按钮**：`保存存档点`、`回到上一个存档点`、`显示存档树`。
@@ -37,11 +39,31 @@
 - Windows 10/11 x64
 - Steam 版《The Artisan of Glimmith》
 - 已在游戏构建 **`27636403`**（2026-12-24，含 Lunar Lights 扩展）上测试
-- 已安装 [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0.0**（本 Mod 的原生桥接使用该版本验证）
+- 一键安装器已内置 [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) **4.0.0**；如果手动安装 Mod，需要自行先安装 UE4SS 4.0.0
 
 > 其他游戏版本可能可以运行，但 Mod 启动时会校验所依赖的游戏函数签名；若签名不匹配会禁用原生功能并写入日志，而不是盲写内存。
 
-## 安装
+## 安装（推荐：一键安装器）
+
+1. 退出游戏（建议顺手备份 `%LOCALAPPDATA%\Geri\Saved\SaveGames`）。
+2. 从 [Releases](https://github.com/lixili666/GlimmithCheckpointTree/releases/latest) 下载 **`CheckpointTree-1.2.0-Setup.exe`**（也可同时下载 `.sha256` 校验）。
+3. 双击 `CheckpointTree-1.2.0-Setup.exe`。这是未签名的开源安装器，Windows 可能显示“Windows 已保护你的电脑 / 未知发布者”，点击 **更多信息 → 仍要运行**。
+4. 安装器会自动查找 Steam 游戏目录：
+   - 找到后直接点击 **一键安装**；找不到时点击 **浏览...**，选择包含 `Geri.exe` 的游戏文件夹。
+   - 若游戏正在运行，请先退出游戏再点安装。
+5. 安装器会：
+   - 备份游戏存档到 `%LOCALAPPDATA%\Geri\Saved\SaveGames-CheckpointTree-backup-<时间>`；
+   - 全新环境安装内置 UE4SS 4.0.0（`dwmapi.dll` 与 `ue4ss\` 到 `Geri\Binaries\Win64`）；
+   - 已有 UE4SS 时默认保留现有核心、设置与其他 Mod；
+   - 安装/更新 `ue4ss\Mods\CheckpointTree`，保留已有 `trees\` 存档树；
+   - 备份并合并 `ue4ss\Mods\mods.txt`，确保包含 `CheckpointTree : 1`。
+6. 看到“安装完成”后点确定/退出，从 Steam 正常启动游戏，进入任意谜题即可看到三个按钮。
+
+高级选项：如果现有 UE4SS 损坏、版本过旧，或检测到 `dwmapi.dll` 与其他加载器冲突，可勾选 **强制覆盖/修复 UE4SS 核心文件**。安装器会先把原核心备份到 `%LOCALAPPDATA%\Geri\Saved\CheckpointTreeBackups\UE4SS-core-<时间>`，再替换为内置 4.0.0；其他 Mod 与存档树不会被删除。
+
+安装日志位于 `%LOCALAPPDATA%\Geri\Saved\CheckpointTreeInstaller.log`（若该目录存在）。安装器源码与构建方法见 [`installer/`](installer/README.md)。
+
+## 手动安装（Advanced）
 
 1. 退出游戏，先备份 `%LOCALAPPDATA%\Geri\Saved\SaveGames`。
 2. 确认 UE4SS 4.0.0 已安装到游戏的 `Geri\Binaries\Win64\`（该目录应包含 `dwmapi.dll` 与 `ue4ss\`）。具体安装方式见 UE4SS 官方文档。
@@ -126,9 +148,12 @@ cl /nologo /LD /MD /O2 /std:c++20 /EHsc /utf-8 cp_native.cpp /Fe:cp_native.dll
 
 把生成的 `cp_native.dll` 放到 `CheckpointTree/Scripts/cp_native.dll`。Lua 代码位于 `CheckpointTree/Scripts/main.lua`，`tests/dev_harness.lua` 是开发时的自动化测试夹具（追加在 `main.lua` 后仅供开发，不随 Release 安装包发布）。
 
+一键安装器源码位于 `installer/Setup.cs`，可用 `installer/build.ps1` 重新构建；构建脚本需要本机有一份包含 `dwmapi.dll` 与 `ue4ss\` 的 UE4SS 4.0.0 运行时目录。
+
 ## 更新记录
 
 - **v1.2.0**：移除每行“回到”按钮；点击存档点行本身直接回档，并增加行悬停高亮。
+- 提供自包含一键安装器 `CheckpointTree-1.2.0-Setup.exe`（内置 UE4SS 4.0.0，自动检测游戏、备份存档、保留其他 Mod 与存档树）。
 - **v1.1.0**：界面改用关卡内原生羊皮纸按钮材质与 FancyFonts；三个按钮独立竖排并移至右下角难度控件正上方；删除改为级联删除整棵子树；编号按树从上到下动态连续重排。
 - **v1.0.0**：初始版本：每关独立可持久化存档树、三个按钮、任意节点回档、删除、与游戏 Undo 键联动的可撤销存档操作。
 
