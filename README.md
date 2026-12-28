@@ -5,7 +5,7 @@
 
 一个面向 **分类讨论 / 分支推演** 的本地 UE4SS Mod：在谜题右下角、难度显示正上方提供三个独立的羊皮纸风格按钮，为每个关卡维护一棵可分支、可持久化、可撤销的存档树。
 
-![界面预览](docs/preview.png)
+![界面预览](docs/preview-1.2.png)
 
 > 非官方粉丝 Mod，与 Lunarch Studios 或《The Artisan of Glimmith》开发团队无关联。请先备份游戏存档。
 
